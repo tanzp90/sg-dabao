@@ -35,8 +35,12 @@ own order before the round closes.
 
 - [Next.js 16](https://nextjs.org) (App Router, Route Handlers) + TypeScript
 - [Tailwind CSS 4](https://tailwindcss.com) for styling
-- [Prisma 7](https://www.prisma.io) + SQLite (via `better-sqlite3`) for storage —
-  a single file, no external database service, nothing to pay for
+- [Prisma 7](https://www.prisma.io) + SQLite for storage. Locally this is a
+  single file via `better-sqlite3` — no external database service, nothing to
+  pay for. In production on a serverless host, `src/lib/db.ts` automatically
+  switches to [Turso](https://turso.tech) (libSQL) instead, which is the same
+  SQL over the network and also has a free tier — see
+  [Deploying](#deploying) below.
 - [SWR](https://swr.vercel.app) for polling the session so collated orders
   update live across everyone's browser
 
@@ -55,23 +59,50 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-## Running it for free
+## Deploying
 
-This is designed to cost nothing to run:
+This is designed to cost nothing to run, either way:
 
-- **Self-host anywhere** that can run a small Node process and keep a local
-  file around (a spare machine, a free-tier VM, a Docker container on your
-  own box) — `npm run build && npm run start`, with `DATABASE_URL` pointing
-  at a persistent `.db` file.
-- **Deploy to Vercel's free tier** — Vercel's serverless functions don't
-  keep a writable local disk between requests, so swap the SQLite adapter
-  for [Turso](https://turso.tech) (libSQL), which has a free tier and the
-  same file-like SQLite semantics:
-  1. `npm install @prisma/adapter-libsql @libsql/client`
-  2. In `src/lib/db.ts`, swap `PrismaBetterSqlite3` for `PrismaLibSql` with
-     your Turso `url`/`authToken`.
-  3. Point `DATABASE_URL` (used by `prisma migrate`) at the same Turso
-     database and run `npx prisma migrate deploy`.
+### Option A — self-host (no code changes)
+
+Run it anywhere that can keep a small Node process alive with a local disk
+(a spare machine, a free-tier VM, a Docker container on your own box):
+
+```bash
+npm run build
+DATABASE_URL="file:/path/to/persistent/prod.db" npx prisma migrate deploy
+DATABASE_URL="file:/path/to/persistent/prod.db" npm run start
+```
+
+Just make sure `prod.db` lives on a disk that survives restarts/redeploys.
+
+### Option B — Vercel (free) + Turso (free)
+
+Vercel's serverless functions don't keep a writable local disk between
+requests, so this path swaps SQLite-on-disk for [Turso](https://turso.tech)
+(libSQL) — same SQL, hosted, with a free tier. This is already wired up:
+
+1. Create a free Turso database and grab its `libsql://...` URL and an auth
+   token (via the [Turso dashboard](https://turso.tech) or `turso` CLI).
+2. Apply the schema to it — `prisma migrate deploy` can't target a remote
+   libSQL URL directly (its schema engine only speaks the local SQLite file
+   format), so use the bundled script instead, which replays the same
+   `prisma/migrations/*/migration.sql` files over Turso's client and tracks
+   what's applied so it's safe to re-run:
+   ```bash
+   TURSO_DATABASE_URL="libsql://<db>-<org>.turso.io" \
+   TURSO_AUTH_TOKEN="..." \
+     npm run db:migrate:turso
+   ```
+3. In your Vercel project, set the `TURSO_DATABASE_URL` and
+   `TURSO_AUTH_TOKEN` environment variables, then deploy. `src/lib/db.ts`
+   picks up `TURSO_DATABASE_URL` automatically and uses the libSQL adapter
+   instead of `better-sqlite3` — no other code changes needed. `postinstall`
+   already runs `prisma generate` on every install/deploy.
+4. Whenever the schema changes, run `npx prisma migrate dev` locally as
+   usual to generate the new migration file, then re-run
+   `npm run db:migrate:turso` (with the Turso env vars) to apply it to
+   production before deploying.
 
 No other paid services are required — no auth provider, no email service,
 no queue.
@@ -88,6 +119,8 @@ src/components/             SessionView and its child UI (menu editor, order
                              builder, collated summary, share link)
 src/lib/                    Prisma client, DTOs, money/id helpers, the
                              customisation quick-add templates
+scripts/                    apply-turso-migrations.mjs — applies
+                             prisma/migrations/* to a Turso database
 ```
 
 ## Known simplifications
