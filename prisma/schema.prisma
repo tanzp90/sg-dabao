@@ -1,0 +1,127 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// A single group-order round for one hawker stall run.
+// Shareable via `slug`; organizer actions are gated by `adminToken`.
+model Session {
+  id            String    @id @default(cuid())
+  slug          String    @unique
+  adminToken    String    @unique
+  title         String
+  stallName     String
+  organizerName String
+  paymentInfo   String? // e.g. "PayNow 9123 4567" — shown to participants for settling up
+  status        String    @default("OPEN") // OPEN | CLOSED
+  closesAt      DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  menuItems    MenuItem[]
+  participants Participant[]
+  orders       Order[]
+}
+
+// One dish on the stall's menu for this session, e.g. "Chicken Rice".
+model MenuItem {
+  id             String   @id @default(cuid())
+  sessionId      String
+  session        Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  name           String
+  description    String?
+  basePriceCents Int      @default(0)
+  isAvailable    Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  customizationGroups CustomizationGroup[]
+  orderItems          OrderItem[]
+}
+
+// A set of customization choices for a menu item, e.g. "Add-ons" (multi-select)
+// or "Spice Level" (single-select).
+model CustomizationGroup {
+  id         String   @id @default(cuid())
+  menuItemId String
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  name       String
+  type       String   @default("MULTI") // SINGLE | MULTI
+  required   Boolean  @default(false)
+  sortOrder  Int      @default(0)
+
+  options CustomizationOption[]
+}
+
+// A single choice within a customization group, e.g. "Add Egg" (+$1.00).
+model CustomizationOption {
+  id              String             @id @default(cuid())
+  groupId         String
+  group           CustomizationGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  label           String
+  priceDeltaCents Int                @default(0)
+  sortOrder       Int                @default(0)
+
+  orderItemOptions OrderItemOption[]
+}
+
+// A person who has added at least one order to this session (no login — just a name).
+model Participant {
+  id        String   @id @default(cuid())
+  sessionId String
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  name      String
+  createdAt DateTime @default(now())
+
+  orders Order[]
+
+  @@unique([sessionId, name])
+}
+
+// One participant's submission for this round. Editable/cancellable via `editToken`,
+// which is handed to the client on submit and kept in localStorage.
+model Order {
+  id            String      @id @default(cuid())
+  sessionId     String
+  session       Session     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  participantId String
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  editToken     String      @unique
+  note          String?
+  status        String      @default("SUBMITTED") // SUBMITTED | PAID | CANCELLED
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  items OrderItem[]
+}
+
+// One line item within an order, e.g. "1x Chicken Rice". Price and name are
+// snapshotted at submit time so later menu edits don't change historical orders.
+model OrderItem {
+  id                     String   @id @default(cuid())
+  orderId                String
+  order                  Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItemId             String
+  menuItem               MenuItem @relation(fields: [menuItemId], references: [id])
+  quantity               Int      @default(1)
+  unitPriceCentsSnapshot Int      @default(0)
+  nameSnapshot           String
+  note                   String?
+
+  options OrderItemOption[]
+}
+
+// A chosen customization on an order item, snapshotted at submit time.
+model OrderItemOption {
+  id                      String    @id @default(cuid())
+  orderItemId             String
+  orderItem               OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  optionId                String?
+  option                  CustomizationOption? @relation(fields: [optionId], references: [id], onDelete: SetNull)
+  labelSnapshot           String
+  priceDeltaCentsSnapshot Int       @default(0)
+}
